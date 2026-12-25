@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanContent, fallbackContent, requestContent, validContent } from '../src/lib/content.js';
+import { jumbleWord, cleanContent, fallbackContent, requestContent, validContent } from '../src/lib/content.js';
 
 test('repair a single long blank but reject ambiguous questions', () => {
   const fixed = cleanContent('bluff', { prompt: 'Les chats ont _____ pattes.', answer: 'QUATRE' });
@@ -30,4 +30,13 @@ test('every content route survives invalid responses in both languages', async (
       assert.ok(data.fallback && validContent(type, data), language + type);
     }
   }
+});
+
+test('local jumbling preserves letters and accents even if the shuffle was unchanged', () => {
+  for (const word of ['ÉTÉ', 'BANANE', 'VIOLON', 'e\u0301cole']) {
+    const result = jumbleWord(word, () => 0.999);
+    assert.ok(validContent('jumble', result));
+    assert.equal(result.original, word.normalize('NFC').toUpperCase());
+  }
+  for (const invalid of ['AAA', 'A B', null]) assert.equal(validContent('jumble', jumbleWord(invalid)), false);
 });

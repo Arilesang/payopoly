@@ -59,6 +59,20 @@ export function fallbackContent(endpoint, lang = 'fr', random = Math.random, opt
 const key = s => s.trim().normalize('NFC').toUpperCase().replace(/\s+/g, ' ');
 const distinct = values => new Set(values.map(key)).size === values.length;
 
+// Shuffle locally so the model cannot lose letters or accents.
+export function jumbleWord(original, random = Math.random) {
+  if (typeof original !== 'string') return null;
+  const word = key(original);
+  if (!/^\p{L}{3,24}$/u.test(word)) return null;
+  const letters = [...word];
+  for (let i = letters.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [letters[i], letters[j]] = [letters[j], letters[i]];
+  }
+  if (letters.join('') === word) letters.push(letters.shift());
+  return { original: word, jumbled: letters.join('') };
+}
+
 // Preserve usable model output when punctuation or repeated entries drift.
 export function cleanContent(endpoint, data) {
   const type = endpoint.split('/').pop();

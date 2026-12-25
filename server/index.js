@@ -1,6 +1,6 @@
 import express from 'express';
 import cors from 'cors';
-import { cleanContent, fallbackContent, validContent } from '../src/lib/content.js';
+import { cleanContent, jumbleWord, fallbackContent, validContent } from '../src/lib/content.js';
 import { PROMPT_TONES, validPromptTone } from '../src/lib/promptTone.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { readFileSync } from 'fs';
@@ -89,7 +89,7 @@ Return ONLY valid JSON, no extra text:
   { "q": "Question text?", "options": ["A", "B", "C", "D"], "answer": 1 }
 ]
 
-"answer" is the index (0-3) of the correct option. Use distinct questions and four distinct options per question with exactly one correct answer. Make sure questions are interesting and appropriate for a party game.`,
+"answer" is the index (0-3) of the correct option. Use only established facts. Verify that each question has a true premise and avoid imprecise labels, disputed records and trick wording. Use distinct questions and four distinct options per question with exactly one correct answer. Make sure questions are interesting and appropriate for a party game.`,
   1024, json => ({ questions: Array.isArray(json) ? json : json?.questions })));
 
 // ── Mimes: a word to act out ────────────────────────────────────────────────
@@ -112,13 +112,10 @@ The word must be uppercase. Favour concrete, drawable things: objects, animals, 
 
 // ── Mot Melangés: a jumbled word ────────────────────────────────────────────
 app.post('/api/jumble', endpoint('Jumble', ({ category, difficulty }) =>
-  `Pick one French word related to the category "${category}" appropriate for difficulty level ${difficulty}/6 (1=very common short word, 6=rare long word). Jumble its letters randomly (the jumbled version must be different from the original).
+  `Pick one French word related to the category "${category}" appropriate for difficulty level ${difficulty}/6 (1=very common short word, 6=rare long word). Use 4 to 14 letters, no spaces or punctuation. Use standard spelling with accents.
 
-Return ONLY valid JSON, no extra text:
-{ "original": "MOTORIGINAL", "jumbled": "MOTMELANGE" }
-
-Both must be uppercase. The jumbled word must have the exact same letters in a different order.`,
-  256));
+Return ONLY valid JSON with one uppercase word: { "original": "PIANO" }`,
+  128, json => jumbleWord(json?.original)));
 
 // ── Mot Interdit: a word plus five words you may not say ────────────────────
 app.post('/api/taboo', endpoint('Taboo', ({ category, difficulty }) =>
@@ -189,9 +186,9 @@ app.post('/api/rhymes', endpoint('Rhymes', ({ category, difficulty }) =>
   `Pick one French word related to the category "${category}" at difficulty ${difficulty}/6 (1=easy to rhyme, 6=hard to rhyme), then list every common French word that rhymes with it.
 
 Return ONLY valid JSON, no extra text:
-{ "seed": "CHATEAU", "valid": ["BATEAU", "GATEAU", "CADEAU", "MANTEAU", "RIDEAU"] }
+{ "seed": "CHÂTEAU", "valid": ["BATEAU", "GÂTEAU", "CADEAU", "MANTEAU", "RIDEAU", "EAU", "BEAU", "CHAUD", "PEAU", "DOS", "MOT", "VÉLO", "STYLO", "OISEAU", "PIANO"] }
 
-Rules: all uppercase. Give at least 15 rhymes and as many as you can up to 40 — players take turns naming them and the round ends when someone runs dry, so a short list makes for a short game. Choose a seed with many easy perfect rhymes even at high difficulty. Only the seed needs to fit the category. Check each word aloud for the same final vowel sound and following consonants. If there are fewer than 15 distinct real rhymes, change the seed instead of inventing words or using near rhymes. Do not include the seed word in the list.
+Rules: all uppercase. Give at least 15 rhymes and as many as you can up to 40 — players take turns naming them and the round ends when someone runs dry, so a short list makes for a short game. Choose a seed with many easy perfect rhymes even at high difficulty. Never mix languages. No proper names, foreign words, fabricated spellings or abbreviations. Only the seed needs to fit the category. Check each word aloud for the same final vowel sound and following consonants. If there are fewer than 15 distinct real rhymes, change the seed instead of inventing words or using near rhymes. Do not include the seed word in the list.
 
 Spelling must be correct standard French, accents included. The list is used to check players' answers, so a misspelled entry rejects a word someone got right. Include a word only if you are sure of its spelling.`,
   1024));
