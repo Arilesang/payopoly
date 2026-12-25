@@ -107,7 +107,7 @@ export default function RimesRapides() {
 
     // Repeats must match exactly — two real rhymes can sit one edit apart
     // (GAGNE / BAGNE), so a fuzzy repeat check would reject a valid word.
-    if (used.includes(key)) return fail('déjà dit');
+    if (key === normalize(mg.seedWord) || used.includes(key)) return fail('déjà dit');
     if (!matchesAny(word, mg.rhymePool)) return fail('ne rime pas');
 
     updateMinigame({

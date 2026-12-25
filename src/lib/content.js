@@ -56,20 +56,37 @@ export function fallbackContent(endpoint, lang = 'fr', random = Math.random, opt
     default: throw new Error('Unknown content type');
   }
 }
+const key = s => s.trim().normalize('NFC').toUpperCase().replace(/\s+/g, ' ');
+const distinct = values => new Set(values.map(key)).size === values.length;
+
+// Preserve usable model output when punctuation or repeated entries drift.
+export function cleanContent(endpoint, data) {
+  const type = endpoint.split('/').pop();
+  if (['bluff', 'punchline'].includes(type) && typeof data?.prompt === 'string') {
+    return { ...data, prompt: data.prompt.trim().replace(/_{3,}/g, '___') };
+  }
+  if (type === 'rhymes' && typeof data?.seed === 'string' && Array.isArray(data.valid)) {
+    const seed = key(data.seed);
+    const valid = [...new Set(data.valid.filter(v => typeof v === 'string').map(key))];
+    return { seed, valid: valid.filter(v => v && v !== seed) };
+  }
+  return data;
+}
+
 export function validContent(endpoint, d) {
   const text = s => typeof s === 'string' && s.trim().length > 0 && s.length <= 500;
   const words = a => Array.isArray(a) && a.every(text);
   if (!d || typeof d !== 'object') return false;
   switch (endpoint.split('/').pop()) {
-    case 'trivia': return Array.isArray(d.questions) && d.questions.length === 3 && d.questions.every(q => text(q.q) && words(q.options) && q.options.length === 4 && Number.isInteger(q.answer) && q.answer >= 0 && q.answer < 4);
+    case 'trivia': return Array.isArray(d.questions) && d.questions.length === 3 && d.questions.every(q => text(q?.q) && words(q.options) && q.options.length === 4 && distinct(q.options) && Number.isInteger(q.answer) && q.answer >= 0 && q.answer < 4) && distinct(d.questions.map(q => q.q));
     case 'jumble': return text(d.original) && text(d.jumbled) && d.original !== d.jumbled && [...d.original].sort().join('') === [...d.jumbled].sort().join('');
-    case 'taboo': return text(d.word) && words(d.forbidden) && d.forbidden.length === 5;
-    case 'bluff': return text(d.prompt) && d.prompt.includes('___') && text(d.answer);
+    case 'taboo': return text(d.word) && words(d.forbidden) && d.forbidden.length === 5 && distinct([d.word, ...d.forbidden]);
+    case 'bluff': return validPrompt('Punchline', d.prompt) && text(d.answer);
     case 'punchline': return validPrompt('Punchline', d.prompt);
     case 'survey': return validPrompt('Sondage Éclair', d.prompt);
     case 'prompt': return text(d.prompt);
-    case 'spectrum': return text(d.left) && text(d.right) && d.left !== d.right;
-    case 'rhymes': return text(d.seed) && words(d.valid) && d.valid.length >= 15;
+    case 'spectrum': return text(d.left) && text(d.right) && key(d.left) !== key(d.right);
+    case 'rhymes': return text(d.seed) && words(d.valid) && d.valid.length >= 15 && distinct([d.seed, ...d.valid]);
     default: return text(d.word);
   }
 }
@@ -79,7 +96,7 @@ export async function requestContent(endpoint, body, { language = 'fr', timeout 
   try {
     const response = await fetcher(endpoint, { ...body, body: JSON.stringify({ ...JSON.parse(body.body ?? '{}'), language }), signal: abort.signal });
     if (!response.ok) throw new Error('Content unavailable');
-    const data = await response.json();
+    const data = cleanContent(endpoint, await response.json());
     if (!validContent(endpoint, data)) throw new Error('Invalid content');
     return { ...data, fallback: Boolean(data.fallback) };
   } catch {
