@@ -69,6 +69,12 @@ try {
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('button', { name: 'Got it · ready!' }).click();
     await patchRoom(r => { r.currentMinigame.rulesReady = Object.fromEntries(Object.keys(r.players).map(id => [id,true])); });
+    // The author may be a spectator. Exercise automatic example selection on timeout.
+    if (['Punchline', 'Sondage Éclair'].includes(name)) {
+      await until(async () => (await state()).games[code].currentMinigame.phase === 'prompt_select');
+      await patchRoom(r => { r.currentMinigame.promptDeadline = Date.now() - 1; });
+      await until(async () => (await state()).games[code].currentMinigame.promptSource === 'example');
+    }
     await page.getByRole('button', { name: 'Roll the die', exact:true }).waitFor();
     await page.getByRole('button', { name: 'Rules and help',exact:true }).click();
     await expectText('The mini-games');
