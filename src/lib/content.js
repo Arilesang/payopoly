@@ -1,3 +1,6 @@
+import { validPrompt } from './promptSelection.js';
+import { fallbackPartyPrompt } from './promptTone.js';
+
 // Curated bilingual backups keep the party playable during API outages.
 const BANK = {
   en: {
@@ -35,7 +38,7 @@ const BANK = {
     rhymes: { seed: 'CHÂTEAU', valid: ['BATEAU', 'GÂTEAU', 'CADEAU', 'MANTEAU', 'RIDEAU', 'MARTEAU', 'PLATEAU', 'RÂTEAU', 'CHAPEAU', 'DRAPEAU', 'COUTEAU', 'POTEAU', 'PANNEAU', 'TROUPEAU', 'MOINEAU', 'CORBEAU', 'BUREAU'] },
   },
 };
-export function fallbackContent(endpoint, lang = 'fr', random = Math.random) {
+export function fallbackContent(endpoint, lang = 'fr', random = Math.random, options = {}) {
   const b = BANK[lang] ?? BANK.fr;
   const pick = arr => arr[Math.floor(random() * arr.length)];
   const word = pick(b.words);
@@ -44,7 +47,8 @@ export function fallbackContent(endpoint, lang = 'fr', random = Math.random) {
     case 'mime-word': case 'pictionary-word': return { word };
     case 'jumble': return { original: word, jumbled: [...word].reverse().join('') };
     case 'taboo': return b.taboo;
-    case 'punchline': return { prompt: pick(b.punchlines) };
+    case 'punchline': return options.category ? fallbackPartyPrompt('Punchline', lang, options.category, options.tone, random) : { prompt: pick(b.punchlines) };
+    case 'survey': return fallbackPartyPrompt('Sondage Éclair', lang, options.category, options.tone, random);
     case 'prompt': return { prompt: pick(b.prompts) };
     case 'bluff': return b.bluff;
     case 'spectrum': return b.spectrum;
@@ -52,19 +56,51 @@ export function fallbackContent(endpoint, lang = 'fr', random = Math.random) {
     default: throw new Error('Unknown content type');
   }
 }
+const key = s => s.trim().normalize('NFC').toUpperCase().replace(/\s+/g, ' ');
+const distinct = values => new Set(values.map(key)).size === values.length;
+
+// Shuffle locally so the model cannot lose letters or accents.
+export function jumbleWord(original, random = Math.random) {
+  if (typeof original !== 'string') return null;
+  const word = key(original);
+  if (!/^\p{L}{3,24}$/u.test(word)) return null;
+  const letters = [...word];
+  for (let i = letters.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [letters[i], letters[j]] = [letters[j], letters[i]];
+  }
+  if (letters.join('') === word) letters.push(letters.shift());
+  return { original: word, jumbled: letters.join('') };
+}
+
+// Preserve usable model output when punctuation or repeated entries drift.
+export function cleanContent(endpoint, data) {
+  const type = endpoint.split('/').pop();
+  if (['bluff', 'punchline'].includes(type) && typeof data?.prompt === 'string') {
+    return { ...data, prompt: data.prompt.trim().replace(/_{3,}/g, '___') };
+  }
+  if (type === 'rhymes' && typeof data?.seed === 'string' && Array.isArray(data.valid)) {
+    const seed = key(data.seed);
+    const valid = [...new Set(data.valid.filter(v => typeof v === 'string').map(key))];
+    return { seed, valid: valid.filter(v => v && v !== seed) };
+  }
+  return data;
+}
+
 export function validContent(endpoint, d) {
   const text = s => typeof s === 'string' && s.trim().length > 0 && s.length <= 500;
   const words = a => Array.isArray(a) && a.every(text);
   if (!d || typeof d !== 'object') return false;
   switch (endpoint.split('/').pop()) {
-    case 'trivia': return Array.isArray(d.questions) && d.questions.length === 3 && d.questions.every(q => text(q.q) && words(q.options) && q.options.length === 4 && Number.isInteger(q.answer) && q.answer >= 0 && q.answer < 4);
+    case 'trivia': return Array.isArray(d.questions) && d.questions.length === 3 && d.questions.every(q => text(q?.q) && words(q.options) && q.options.length === 4 && distinct(q.options) && Number.isInteger(q.answer) && q.answer >= 0 && q.answer < 4) && distinct(d.questions.map(q => q.q));
     case 'jumble': return text(d.original) && text(d.jumbled) && d.original !== d.jumbled && [...d.original].sort().join('') === [...d.jumbled].sort().join('');
-    case 'taboo': return text(d.word) && words(d.forbidden) && d.forbidden.length === 5;
-    case 'bluff': return text(d.prompt) && d.prompt.includes('___') && text(d.answer);
-    case 'punchline': return text(d.prompt) && d.prompt.includes('___');
+    case 'taboo': return text(d.word) && words(d.forbidden) && d.forbidden.length === 5 && distinct([d.word, ...d.forbidden]);
+    case 'bluff': return validPrompt('Punchline', d.prompt) && text(d.answer);
+    case 'punchline': return validPrompt('Punchline', d.prompt);
+    case 'survey': return validPrompt('Sondage Éclair', d.prompt);
     case 'prompt': return text(d.prompt);
-    case 'spectrum': return text(d.left) && text(d.right) && d.left !== d.right;
-    case 'rhymes': return text(d.seed) && words(d.valid) && d.valid.length >= 15;
+    case 'spectrum': return text(d.left) && text(d.right) && key(d.left) !== key(d.right);
+    case 'rhymes': return text(d.seed) && words(d.valid) && d.valid.length >= 15 && distinct([d.seed, ...d.valid]);
     default: return text(d.word);
   }
 }
@@ -74,10 +110,12 @@ export async function requestContent(endpoint, body, { language = 'fr', timeout 
   try {
     const response = await fetcher(endpoint, { ...body, body: JSON.stringify({ ...JSON.parse(body.body ?? '{}'), language }), signal: abort.signal });
     if (!response.ok) throw new Error('Content unavailable');
-    const data = await response.json();
+    const data = cleanContent(endpoint, await response.json());
     if (!validContent(endpoint, data)) throw new Error('Invalid content');
     return { ...data, fallback: Boolean(data.fallback) };
   } catch {
-    return { ...fallbackContent(endpoint, language), fallback: true };
+    let options = {};
+    try { options = JSON.parse(body.body ?? '{}'); } catch { /* Use the default backup for malformed options. */ }
+    return { ...fallbackContent(endpoint, language, Math.random, options), fallback: true };
   } finally { clearTimeout(timer); }
 }

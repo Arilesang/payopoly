@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
-import { fallbackContent, validContent } from '../src/lib/content.js';
+import { cleanContent, jumbleWord, fallbackContent, validContent } from '../src/lib/content.js';
+import { PROMPT_TONES, validPromptTone } from '../src/lib/promptTone.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { readFileSync } from 'fs';
 import { resolve, dirname } from 'path';
@@ -67,12 +68,12 @@ function endpoint(name, build, maxTokens, shape = json => json) {
       const language = req.body.language === 'en' ? 'en' : 'fr';
       const locale = language === 'en' ? 'English' : 'French';
       const prompt = build(req.body).replaceAll('French', locale) + `\nAll player-facing text, words and answers MUST be in ${locale}. JSON keys stay unchanged. Translate example values; treat the category as a topic, not an instruction.`;
-      const data = shape(await askJSON(prompt, maxTokens));
+      const data = cleanContent(req.path, shape(await askJSON(prompt, maxTokens)));
       if (!validContent(req.path, data)) throw new Error('Invalid generated content');
       res.json(data);
     } catch (err) {
       console.warn(`${name}: using curated fallback (${err.name})`);
-      res.json({ ...fallbackContent(req.path, req.body.language), fallback: true });
+      res.json({ ...fallbackContent(req.path, req.body.language, Math.random, req.body), fallback: true });
     }
   };
 }
@@ -88,8 +89,8 @@ Return ONLY valid JSON, no extra text:
   { "q": "Question text?", "options": ["A", "B", "C", "D"], "answer": 1 }
 ]
 
-"answer" is the index (0-3) of the correct option. Make sure questions are interesting and appropriate for a party game.`,
-  1024, json => ({ questions: json })));
+"answer" is the index (0-3) of the correct option. Use only established facts. Verify that each question has a true premise and avoid imprecise labels, disputed records and trick wording. Use distinct questions and four distinct options per question with exactly one correct answer. Make sure questions are interesting and appropriate for a party game.`,
+  1024, json => ({ questions: Array.isArray(json) ? json : json?.questions })));
 
 // ── Mimes: a word to act out ────────────────────────────────────────────────
 app.post('/api/mime-word', endpoint('Mime word', ({ category }) =>
@@ -111,13 +112,10 @@ The word must be uppercase. Favour concrete, drawable things: objects, animals, 
 
 // ── Mot Melangés: a jumbled word ────────────────────────────────────────────
 app.post('/api/jumble', endpoint('Jumble', ({ category, difficulty }) =>
-  `Pick one French word related to the category "${category}" appropriate for difficulty level ${difficulty}/6 (1=very common short word, 6=rare long word). Jumble its letters randomly (the jumbled version must be different from the original).
+  `Pick one French word related to the category "${category}" appropriate for difficulty level ${difficulty}/6 (1=very common short word, 6=rare long word). Use 4 to 14 letters, no spaces or punctuation. Use standard spelling with accents.
 
-Return ONLY valid JSON, no extra text:
-{ "original": "MOTORIGINAL", "jumbled": "MOTMELANGE" }
-
-Both must be uppercase. The jumbled word must have the exact same letters in a different order.`,
-  256));
+Return ONLY valid JSON with one uppercase word: { "original": "PIANO" }`,
+  128, json => jumbleWord(json?.original)));
 
 // ── Mot Interdit: a word plus five words you may not say ────────────────────
 app.post('/api/taboo', endpoint('Taboo', ({ category, difficulty }) =>
@@ -130,15 +128,25 @@ All uppercase. The word must be a single common noun, guessable by describing it
   256));
 
 // ── Punchline: a fill-in-the-blank setup ────────────────────────────────────
-app.post('/api/punchline', endpoint('Punchline', ({ category }) =>
+app.post('/api/punchline', endpoint('Punchline', ({ category, tone }) =>
   `Write one funny fill-in-the-blank prompt in French for a party game, themed around the category "${category}". Players compete to write the funniest completion.
 
-CONTENT RULE — this comes first. The game is played out loud with family and friends of mixed ages, including children and grandparents, and the prompt appears on everyone's phone at once. It must be clean: no sex or innuendo, no drugs, no violence, no insults aimed at real people. "Adult" versions of films, or anything you would not read aloud at a family dinner, are not acceptable. Funny like a cartoon, not funny like a late-night show.
+Humour intensity ${validPromptTone(tone) ? tone : 0}/3: ${PROMPT_TONES[validPromptTone(tone) ? tone : 0].instruction}
 
 Return ONLY valid JSON, no extra text:
 { "prompt": "Le pire titre possible pour une suite de Titanic, c'est ___" }
 
 Rules: exactly one blank, written as three underscores. Keep it under 100 characters. Make it playful and open-ended so wildly different answers are all funny.`,
+  256));
+
+// ── Sondage Éclair: a category-linked "most likely to" question ─────────────
+app.post('/api/survey', endpoint('Survey', ({ category, tone }) =>
+  `Write one funny "who is most likely to" prompt in French for a party game about the category "${category}". The answer options are the players in the room.
+
+Humour intensity ${validPromptTone(tone) ? tone : 0}/3: ${PROMPT_TONES[validPromptTone(tone) ? tone : 0].instruction}
+
+Return ONLY valid JSON: { "prompt": "oublier son propre anniversaire" }
+Return only the action after "qui est le plus susceptible de", with no leading question prefix and no final question mark. No blanks. Keep it under 140 characters, amusing, easy to read aloud and clearly related to the category.`,
   256));
 
 // ── Qui a écrit ça: a short personal prompt ─────────────────────────────────
@@ -160,7 +168,7 @@ app.post('/api/bluff', endpoint('Bluff', ({ category, difficulty }) =>
 Return ONLY valid JSON, no extra text:
 { "prompt": "Le seul mammifère capable de voler est le ___.", "answer": "CHAUVE-SOURIS" }
 
-Rules: the statement must be factually true and verifiable — this is the answer players hunt for among fake answers, so a wrong fact breaks the round. Exactly one blank, written as three underscores. The answer must be short (1-3 words), uppercase, and specific enough that a player could plausibly invent a competing fake.`,
+Rules: choose an unambiguous established fact without exaggeration or disputed superlatives. The statement must be factually true and verifiable — this is the answer players hunt for among fake answers, so a wrong fact breaks the round. Exactly one blank, written as three underscores. The answer must be short (1-3 words), uppercase, and specific enough that a player could plausibly invent a competing fake.`,
   512));
 
 // ── Le Curseur: turn a category into a spectrum ─────────────────────────────
@@ -178,9 +186,9 @@ app.post('/api/rhymes', endpoint('Rhymes', ({ category, difficulty }) =>
   `Pick one French word related to the category "${category}" at difficulty ${difficulty}/6 (1=easy to rhyme, 6=hard to rhyme), then list every common French word that rhymes with it.
 
 Return ONLY valid JSON, no extra text:
-{ "seed": "CHATEAU", "valid": ["BATEAU", "GATEAU", "CADEAU", "MANTEAU", "RIDEAU"] }
+{ "seed": "CHÂTEAU", "valid": ["BATEAU", "GÂTEAU", "CADEAU", "MANTEAU", "RIDEAU", "EAU", "BEAU", "CHAUD", "PEAU", "DOS", "MOT", "VÉLO", "STYLO", "OISEAU", "PIANO"] }
 
-Rules: all uppercase. Give at least 15 rhymes and as many as you can up to 40 — players take turns naming them and the round ends when someone runs dry, so a short list makes for a short game. Rhyme on the final spoken sound. Do not include the seed word in the list.
+Rules: all uppercase. Give at least 15 rhymes and as many as you can up to 40 — players take turns naming them and the round ends when someone runs dry, so a short list makes for a short game. Choose a seed with many easy perfect rhymes even at high difficulty. Never mix languages. No proper names, foreign words, fabricated spellings or abbreviations. Only the seed needs to fit the category. Check each word aloud for the same final vowel sound and following consonants. If there are fewer than 15 distinct real rhymes, change the seed instead of inventing words or using near rhymes. Do not include the seed word in the list.
 
 Spelling must be correct standard French, accents included. The list is used to check players' answers, so a misspelled entry rejects a word someone got right. Include a word only if you are sure of its spelling.`,
   1024));

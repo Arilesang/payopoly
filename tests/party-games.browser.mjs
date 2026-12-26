@@ -264,7 +264,7 @@ try {
   await showWheel('all');
   for (const name of ['Unique Choice', 'Shared Code', 'Flash Memory']) await host.getByRole('button', { name: `Rules: ${name}. On the wheel`, exact: true }).waitFor();
   await host.goto(origin);
-  await host.getByRole('button', { name: 'Mini-games', exact: true }).click();
+  await host.getByRole('button', { name: 'The mini-games', exact: true }).click();
   const rulebook = host.getByRole('dialog', { name: 'The mini-games' });
   await rulebook.getByRole('button', { name: /^Duel/ }).click();
   assert.equal(await rulebook.locator('.rule-card').count(), 8);
